@@ -1,115 +1,131 @@
+--[[
+════════════════════════════════════════════════════════════════════════════════
+FFXIV Class Quest & Dungeon Grinding Loop
+════════════════════════════════════════════════════════════════════════════════
+This script automates the cycle between completing class/job quests via 
+Questionable and running leveling dungeons via AutoDuty.
+
+REQUIREMENTS:
+- SomethingNeedDoing Plugin
+- Questionable Plugin
+- AutoDuty Plugin
+
+USAGE:
+1. Load this script in SomethingNeedDoing
+2. Ensure you're in a safe location before starting
+3. Run the script
+════════════════════════════════════════════════════════════════════════════════
+]]--
+
 -- Configuration
-local loops_to_run = 50           -- Total dungeons to run
-local quest_wait_timeout = 10     -- How long to wait to see if Questionable starts moving
-local dungeon_timeout = 120       -- Max wait time to enter a dungeon (seconds)
+local QUEST_PHASE_TIME = 60  -- Time to let Questionable run (seconds)
+local SAFETY_WAIT = 60         -- Wait time after quest phase (seconds)
+local ZONE_CHANGE_WAIT = 60   -- Wait for zone change after dungeon (seconds)
+local DUNGEON_MAX_TIME = 3600 -- Max time for dungeon (60 minutes)
+local BETWEEN_LOOP_WAIT = 30  -- Wait between full loop iterations (seconds)
 
--- Helper: Check if in Duty (Conditions 34: BoundByDuty, 56: BoundByDuty95)
-function IsInDuty()
-    return GetCharacterCondition(34) or GetCharacterCondition(56)
+-- Helper Functions
+local function log(message)
+    yield("/echo [Quest-Dungeon Loop] " .. message)
 end
 
--- Helper: Check if Busy (Cutscene, Quest Event, Trading, Crafting)
-function IsBusy()
-    return GetCharacterCondition(35) or GetCharacterCondition(32) or GetCharacterCondition(27)
+local function waitSeconds(seconds)
+    yield("/wait " .. seconds)
 end
 
--- Helper: Check if Moving (Indicates Questionable is pathing)
-function IsMovingCheck()
-    return GetCharacterCondition(4) -- Condition 4 is "Moving" (sometimes unreliable in cutscenes, so we check Busy too)
+-- Main Quest Check Phase
+local function runClassQuestPhase()
+    log("═══════════════════════════════════════")
+    log("Starting Class Quest Phase")
+    log("═══════════════════════════════════════")
+    
+    -- Start Questionable to handle class/job quests
+    log("Starting Questionable...")
+    yield("/qst start")
+    
+    -- Let Questionable run for configured time
+    log("Running Questionable for " .. QUEST_PHASE_TIME .. " seconds...")
+    log("(It will auto-stop if no quests are available)")
+    waitSeconds(QUEST_PHASE_TIME)
+    
+    -- Stop Questionable
+    log("Stopping Questionable...")
+    yield("/qst stop")
+    
+    -- Safety wait
+    log("Safety wait...")
+    waitSeconds(SAFETY_WAIT)
+    
+    log("Class Quest Phase Complete")
 end
 
-for i = 1, loops_to_run do
-    yield("/echo [SND] --- Starting Loop " .. i .. " ---")
+-- Main Dungeon Phase
+local function runDungeonPhase()
+    log("═══════════════════════════════════════")
+    log("Starting Dungeon Phase")
+    log("═══════════════════════════════════════")
+    
+    -- Configure AutoDuty for Support duties
+    log("Configuring AutoDuty...")
+    yield("/autoduty cfg Support true")
+    yield("/autoduty cfg Trust false")
+    waitSeconds(2)
+    
+    -- Start AutoDuty in leveling mode
+    log("Starting AutoDuty in Leveling Mode...")
+    yield("/autoduty run")
+    
+    -- Wait for dungeon to complete
+    log("AutoDuty is running. Waiting up to " .. (DUNGEON_MAX_TIME / 60) .. " minutes...")
+    log("(AutoDuty will auto-stop when dungeon is complete)")
+    waitSeconds(DUNGEON_MAX_TIME)
+    
+    -- Stop AutoDuty to be safe
+    log("Stopping AutoDuty...")
+    yield("/autoduty stop")
+    
+    -- Wait for zone change
+    log("Waiting for zone transition...")
+    waitSeconds(ZONE_CHANGE_WAIT)
+    
+    log("Dungeon Phase Complete")
+end
 
-    -------------------------------------------------------
-    -- PHASE 1: ATTEMPT CLASS QUESTS (Questionable)
-    -------------------------------------------------------
-    if not IsInDuty() then
-        yield("/echo [SND] checking for quests...")
+-- Main Loop
+local function main()
+    log("════════════════════════════════════════════════════")
+    log("FFXIV Quest & Dungeon Loop Started")
+    log("════════════════════════════════════════════════════")
+    log("Configuration:")
+    log("  Quest Phase Time: " .. QUEST_PHASE_TIME .. " seconds")
+    log("  Max Dungeon Time: " .. (DUNGEON_MAX_TIME / 60) .. " minutes")
+    log("")
+    log("Press the STOP button in SomethingNeedDoing to end")
+    log("════════════════════════════════════════════════════")
+    
+    local loopCount = 0
+    
+    while true do
+        loopCount = loopCount + 1
+        log("")
+        log("════════════════════════════════════════════════════")
+        log("Starting Loop Iteration #" .. loopCount)
+        log("════════════════════════════════════════════════════")
         
-        -- Trigger Questionable (Standard command for "Do Next Quest")
-        -- Ensure Questionable is installed and "Auto" is enabled or use this command:
-        yield("/quest next") 
-        yield("/wait 1")
-        yield("/quest auto") -- Some versions use this to toggle auto-pilot
+        -- Phase 1: Class Quest Check
+        runClassQuestPhase()
         
-        -- Wait to see if the character starts doing something
-        yield("/wait " .. quest_wait_timeout)
-
-        -- Monitor Activity
-        local doing_quest = false
-        if IsMovingCheck() or IsBusy() then
-            doing_quest = true
-            yield("/echo [SND] Quest detected! Waiting for completion...")
-        else
-            yield("/echo [SND] No active movement/quest detected. Proceeding to Dungeon.")
-        end
-
-        -- Loop while "Questing" (Busy or Moving)
-        -- We use a "debounce" timer: if you stop moving for 15s, we assume quest is done.
-        local idle_timer = 0
-        while doing_quest do
-            if IsMovingCheck() or IsBusy() then
-                idle_timer = 0 -- Reset timer if active
-            else
-                idle_timer = idle_timer + 1
-            end
-
-            if idle_timer > 15 then
-                doing_quest = false -- We have been idle for 15s, assume quest finished
-                yield("/echo [SND] Quest finished (Idle detected).")
-            end
-
-            yield("/wait 1")
-        end
+        -- Phase 2: Dungeon Grinding
+        runDungeonPhase()
+        
+        log("")
+        log("════════════════════════════════════════════════════")
+        log("Loop Iteration #" .. loopCount .. " Complete")
+        log("════════════════════════════════════════════════════")
+        log("Waiting " .. BETWEEN_LOOP_WAIT .. " seconds before next iteration...")
+        waitSeconds(BETWEEN_LOOP_WAIT)
     end
-
-    -------------------------------------------------------
-    -- PHASE 2: QUEUE DUNGEON (AutoDuty)
-    -------------------------------------------------------
-    -- Double check we are not in duty and not busy before queuing
-    if not IsInDuty() and not IsBusy() then
-        yield("/echo [SND] Queuing for AutoDuty (Leveling Mode)...")
-        
-        -- Ensure "Leveling Mode" is checked in AutoDuty Config Window manually!
-        yield("/autoduty run") 
-        
-        -- Wait for Duty Entry
-        local entry_timer = 0
-        while not IsInDuty() and entry_timer < dungeon_timeout do
-            yield("/wait 5")
-            entry_timer = entry_timer + 5
-            if entry_timer % 30 == 0 then
-                yield("/echo [SND] Waiting for Duty Entry... (" .. entry_timer .. "s)")
-            end
-        end
-
-        if not IsInDuty() then
-            yield("/echo [SND] ERROR: Timed out waiting for duty. Stopping script.")
-            return
-        end
-    end
-
-    -------------------------------------------------------
-    -- PHASE 3: WAIT FOR DUNGEON END
-    -------------------------------------------------------
-    if IsInDuty() then
-        yield("/echo [SND] Inside Duty. Monitoring for completion...")
-        
-        while IsInDuty() do
-            yield("/wait 10")
-        end
-
-        yield("/echo [SND] Duty Complete. Waiting for zone change...")
-        yield("/wait 15") -- Allow loading screen time
-
-        -- Wait if we are stuck in a post-dungeon cutscene
-        while IsBusy() do
-            yield("/wait 2")
-        end
-    end
-
-    yield("/wait 3")
 end
 
-yield("/echo [SND] All loops complete.")
+-- Start the script
+main()
